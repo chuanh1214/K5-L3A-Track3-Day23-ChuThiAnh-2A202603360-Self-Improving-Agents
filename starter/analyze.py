@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+import json
+from pathlib import Path
 
 
 class SplitError(ValueError):
@@ -23,7 +25,11 @@ def load_dev_trace(path: str) -> list[dict]:
 
     Xem docs/GUIDE.md § CP1, docs/CONTRACTS.md § Tác vụ và trace.
     """
-    raise NotImplementedError("TODO T1: load_dev_trace")
+    rows = [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+    if any(not isinstance(row, dict) or row.get("split") != "dev" for row in rows):
+        raise SplitError("Only dev traces are allowed")
+    return rows
 
 
 def cluster_failures(rows: list[dict], min_size: int = 3) -> list[Cluster]:
@@ -38,4 +44,26 @@ def cluster_failures(rows: list[dict], min_size: int = 3) -> list[Cluster]:
 
     Xem docs/GUIDE.md § CP1, docs/CONTRACTS.md § Hàm học viên.
     """
-    raise NotImplementedError("TODO T1: cluster_failures")
+    if min_size < 1:
+        raise ValueError("min_size must be positive")
+    if any(row.get("split") != "dev" for row in rows):
+        raise SplitError("Only dev traces are allowed")
+    hashes = {row["config_hash"] for row in rows if "config_hash" in row}
+    if len(hashes) > 1:
+        raise ValueError("Do not combine different agent configurations")
+    groups = {}
+    for row in rows:
+        if row["passed"] or not row.get("failed_tags"):
+            continue
+        key = row["family"] + ":" + row["failed_tags"][0]
+        group = groups.setdefault(key, Cluster(key, [], []))
+        if row["task_id"] not in group.task_ids:
+            group.task_ids.append(row["task_id"])
+            group.evidence.extend(
+                {"task_id": row["task_id"], "split": "dev", "event": event}
+                for event in row.get("events", []) if event.get("type") == "test_result")
+    for group in groups.values():
+        group.task_ids.sort()
+        group.evidence.sort(key=lambda item: item["task_id"])
+    return [group for _, group in sorted(groups.items())
+            if len(group.task_ids) >= min_size and len(group.evidence) >= 2]
