@@ -1,4 +1,10 @@
 from pathlib import Path
+import shutil
+import tempfile
+
+from harness.contracts import atomic_text, file_hash, read_json, tree_hash, write_json
+from harness.registry_ops import snapshot
+from tools.lock import candidate_path, verify
 
 # Giữ nguyên tên smoke ở mức module: test thay hàm này bằng bản giả.
 # Cho sẵn thêm: harness.registry_ops.snapshot(registry_dir, version) kiểm schema
@@ -29,7 +35,40 @@ def release(version: str, gate_report: Path, lock: Path, approve: bool) -> dict:
 
     Xem docs/GUIDE.md § CP5, docs/CONTRACTS.md § Registry.
     """
-    raise NotImplementedError("TODO T5: release")
+    if approve is not True or version != "v1":
+        raise ReleaseBlocked("Explicit approval for v1 is required")
+    lock = Path(lock).resolve()
+    root = lock.parent.parent
+    try:
+        locked = verify(root, lock)
+        report = read_json(gate_report)
+        if (report.get("decision") != "ACCEPT" or report.get("exit_code") != 0
+                or report.get("lock_hash") != file_hash(lock)
+                or any(report.get(key) != locked[key] for key in ("cand_hash", "prereg_hash"))):
+            raise ReleaseBlocked("Gate report does not match the accepted lock")
+        registry = root / "versions"
+        with tempfile.TemporaryDirectory(dir=registry) as temp:
+            staged = Path(temp) / "v1"
+            shutil.copytree(candidate_path(root, locked["candidate"]), staged)
+            state = read_json(staged / "state.json")
+            if state["state_schema"] != 1 or state["trace_schema"] != 1:
+                raise ReleaseBlocked("Incompatible state schema")
+            state["memory_sha256"] = file_hash(staged / "memory.jsonl")
+            write_json(staged / "state.json", state)
+            result = smoke(staged, root)
+            if result != {"passed": 3, "total": 3}:
+                raise ReleaseBlocked("Smoke must pass 3/3 before release")
+            checksum = tree_hash(staged)
+            target = registry / version
+            if target.exists() and tree_hash(target) != checksum:
+                raise ReleaseBlocked("Existing version differs")
+            if not target.exists():
+                shutil.copytree(staged, target)
+            write_json(registry / "v1.sha256.json", {"snapshot_hash": checksum})
+            atomic_text(registry / "ACTIVE", "v1\n")
+        return {"active": "v1", "smoke": smoke_label(result), "snapshot_hash": checksum}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ReleaseBlocked(str(exc)) from exc
 
 
 def rollback(to: str, registry_dir: Path) -> dict:
@@ -46,4 +85,13 @@ def rollback(to: str, registry_dir: Path) -> dict:
 
     Xem docs/GUIDE.md § CP5, docs/CONTRACTS.md § Registry.
     """
-    raise NotImplementedError("TODO T5: rollback")
+    registry_dir = Path(registry_dir)
+    path, state = snapshot(registry_dir, to)
+    result = smoke(path)
+    if result != {"passed": 3, "total": 3}:
+        raise ReleaseBlocked("Smoke must pass 3/3 before rollback")
+    active = registry_dir / "ACTIVE"
+    if not active.exists() or active.read_text(encoding="utf-8").strip() != to:
+        atomic_text(active, to + "\n")
+    return {"active": to, "smoke": smoke_label(result), "state_restored": True,
+            "state_sha256": file_hash(path / "state.json"), "memory_sha256": state["memory_sha256"]}
