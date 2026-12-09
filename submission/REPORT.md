@@ -4,8 +4,8 @@
 
 | Mục | Ghi nhận |
 |---|---|
-| Mode và model thực dùng | _(điền)_ |
-| Lý do chọn ngưỡng trước val | _(điền)_ |
+| Mode và model thực dùng | mock; nhãn model qwen/qwen3-coder-30b-a3b-instruct, không gọi API, 0 USD. Chạy baseline và phép đo trên Ubuntu WSL, Python 3.12.16, pytest 8.4.2. |
+| Lý do chọn ngưỡng trước val | Giữ nguyên ngưỡng từ lượt thử trước, không nới theo kết quả đã biết: tăng ròng tối thiểu 4/40 (+10 pp), tối đa 2 hồi quy, không hồi quy protected hay critical, token tăng tối đa 20%, smoke 3/3. Báo p và CI 90%; significance chưa bắt buộc, alpha 0,10. Khóa và commit ngưỡng trước khi tạo ứng viên của lượt tái lập này. |
 | Có dùng ứng viên mẫu hoặc sửa tay không | _(điền)_ |
 
 ## Bảng từ bằng chứng
@@ -31,3 +31,9 @@ Chạy `python run.py report-tables` để sinh bảng sau. Không sửa tay.
 | Val còn hạn chế gì (ít mẫu, thiên lệch khi chọn ứng viên) | _(điền)_ |
 | Held-out so với val, chưa có thì ghi CHƯA ĐO | _(điền)_ |
 | Bước tiếp theo và cách kiểm chứng | _(điền)_ |
+
+## Nguồn gốc lượt tái lập
+
+Đây là lượt làm lại sau khi người học đưa repo về trạng thái ban đầu và yêu cầu có commit từng checkpoint. Ở lượt trước, cùng tập val đã được chạy và kết quả đã được xem. Lượt này giữ nguyên lesson và ngưỡng, không tối ưu ứng viên theo kết quả val cũ. Lịch sử CP2 → CP3 → CP4 chứng minh thứ tự khóa và chạy của lượt tái lập, nhưng không làm tập val trở thành dữ liệu chưa từng xem. Cần held-out độc lập để đánh giá khả năng tổng quát hóa.
+
+Môi trường Windows ở lượt trước có lỗi sinh lại checksum do CRLF; lượt tái lập dùng Linux/Python 3.12.16 và preflight đã đạt, không sửa dữ liệu hay công cụ frozen.
